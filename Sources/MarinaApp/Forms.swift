@@ -391,11 +391,14 @@ struct ServerForm: View {
         let hasRequiredFields = !name.trimmingCharacters(in: .whitespaces).isEmpty
             && !command.trimmingCharacters(in: .whitespaces).isEmpty
         if showsAutomaticSetup { return selectedSuggestionID != nil && hasRequiredFields && parsedActions != nil }
-        return hasRequiredFields && parsedActions != nil
+        return hasRequiredFields && parsedActions != nil && portIsEmptyOrValid(portText)
     }
 
     private var portHelpText: String {
-        if let port = Int(portText.trimmingCharacters(in: .whitespaces)) {
+        if !portIsEmptyOrValid(portText) {
+            return "The port must be a number between 1 and 65535."
+        }
+        if let port = PortNumber.parse(portText.trimmingCharacters(in: .whitespaces)) {
             return "Marina will open http://localhost:\(port) and use this port for health checks."
         }
         return "Leave the port empty only when this command does not start a local server."
@@ -504,7 +507,7 @@ struct ServerForm: View {
             id: server?.id ?? ServerConfig.newID(),
             name: name.trimmingCharacters(in: .whitespaces),
             command: command.trimmingCharacters(in: .whitespaces),
-            port: Int(portText.trimmingCharacters(in: .whitespaces)),
+            port: PortNumber.parse(portText.trimmingCharacters(in: .whitespaces)),
             directory: directory.isEmpty ? nil : directory,
             env: env,
             healthURL: healthURL.isEmpty ? nil : healthURL,
@@ -619,7 +622,7 @@ struct TemporaryProcessForm: View {
                             name.trimmingCharacters(in: .whitespacesAndNewlines),
                             command.trimmingCharacters(in: .whitespacesAndNewlines),
                             NSString(string: directory).expandingTildeInPath,
-                            Int(portText.trimmingCharacters(in: .whitespacesAndNewlines)),
+                            PortNumber.parse(portText.trimmingCharacters(in: .whitespacesAndNewlines)),
                             healthURL.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
                             timeoutSeconds
                         )
@@ -643,7 +646,7 @@ struct TemporaryProcessForm: View {
             && FileManager.default.fileExists(atPath: resolvedDirectory, isDirectory: &isDirectory)
             && isDirectory.boolValue
             && TemporaryTimeout.parse(timeoutText) != nil
-            && (portText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || Int(portText) != nil)
+            && portIsEmptyOrValid(portText)
     }
 
     private func chooseDirectory() {
@@ -655,6 +658,12 @@ struct TemporaryProcessForm: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         directory = url.path
     }
+}
+
+/// The port field is optional, but what is typed in it has to be usable.
+private func portIsEmptyOrValid(_ text: String) -> Bool {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty || PortNumber.parse(trimmed) != nil
 }
 
 private extension String {

@@ -9,7 +9,8 @@ enum HealthChecker {
     /// Connect to localhost with a hard timeout. Resolving localhost matters:
     /// recent Vite versions may bind only to ::1 while other servers use IPv4.
     static func tcpReachable(port: Int, timeout: TimeInterval = 2.0) -> Bool {
-        guard let endpointPort = NWEndpoint.Port(rawValue: UInt16(port)) else { return false }
+        guard let rawPort = UInt16(exactly: port),
+              let endpointPort = NWEndpoint.Port(rawValue: rawPort) else { return false }
 
         let connection = NWConnection(host: "localhost", port: endpointPort, using: .tcp)
         let semaphore = DispatchSemaphore(value: 0)

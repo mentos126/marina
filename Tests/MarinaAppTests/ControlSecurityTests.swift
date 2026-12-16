@@ -41,6 +41,26 @@ final class ControlSecurityTests: XCTestCase {
         XCTAssertEqual(HTTPRequest.declaredContentLength(in: Data(text.utf8)), 9_999_999)
     }
 
+    func testATargetMadeOnlyOfQuestionMarksIsRefusedInsteadOfCrashing() throws {
+        for target in ["?", "??", "?x=1"] {
+            let anonymous = try make(path: target, headers: [:])
+            XCTAssertEqual(anonymous.path, "")
+            XCTAssertEqual(sut.rejection(for: anonymous)?.status, 403, target)
+
+            let local = try make(path: target, headers: ["Host": "127.0.0.1:7737"])
+            XCTAssertEqual(sut.rejection(for: local)?.status, 401, target)
+        }
+    }
+
+    func testQueryIsSplitOnTheFirstQuestionMarkOnly() throws {
+        XCTAssertEqual(try make(path: "/ping", headers: [:]).path, "/ping")
+        XCTAssertEqual(try make(path: "/ping?", headers: [:]).path, "/ping")
+
+        let request = try make(path: "/status?x=1?y&z=2", headers: [:])
+        XCTAssertEqual(request.path, "/status")
+        XCTAssertEqual(request.query, ["x": "1?y", "z": "2"])
+    }
+
     // MARK: - Browser-originated requests
 
     func testRejectsCrossOriginPost() throws {

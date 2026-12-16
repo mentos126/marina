@@ -183,7 +183,9 @@ final class LogStore {
                 i += 1
                 continue
             }
-            if scalar == "\u{07}" || scalar == "\u{08}" {
+            // Every other control character, C1 included: U+009B alone starts a
+            // CSI sequence on some terminals, without any ESC to strip.
+            if (scalar.value < 0x20 && scalar != "\t") || (0x7F...0x9F).contains(scalar.value) {
                 i += 1
                 continue
             }

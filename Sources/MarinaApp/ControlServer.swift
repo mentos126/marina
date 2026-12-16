@@ -31,7 +31,10 @@ final class ControlServer {
         stop()
         // Writes ~/.config/marina/token at 0600 on first launch.
         requestGuard = ControlRequestGuard(port: port, token: ControlToken.loadOrCreate())
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else { return }
+        guard let rawPort = UInt16(exactly: port), let nwPort = NWEndpoint.Port(rawValue: rawPort) else {
+            NSLog("[marina] control API not started: \(port) is not a valid port")
+            return
+        }
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         // Loopback only: this API can start processes, it must never be remote.
@@ -196,6 +199,7 @@ final class ControlServer {
                 if project.servers.contains(where: { $0.name.caseInsensitiveCompare(body.name) == .orderedSame }) {
                     return (400, try fail("\(project.name) already has a server named '\(body.name)'"))
                 }
+                guard validPort(body.port) else { return (400, try fail(Self.invalidPortMessage)) }
                 if let port = body.port, let conflict = supervisor.server(configuredOn: port) {
                     let next = supervisor.nextAvailablePort(startingAt: 3000)
                     return (400, try fail(
@@ -231,6 +235,7 @@ final class ControlServer {
                 guard (1...TemporaryTimeout.maximumSeconds).contains(timeoutSeconds) else {
                     return (400, try fail("Timeout must be between 1 second and 7 days"))
                 }
+                guard validPort(body.port) else { return (400, try fail(Self.invalidPortMessage)) }
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue else {
                     return (400, try fail("Directory does not exist: \(directory)"))
@@ -325,6 +330,7 @@ final class ControlServer {
                 guard let runtime = supervisor.resolveServer(body.server) else {
                     return (404, try fail("No server matching '\(body.server)'"))
                 }
+                guard validPort(body.port) else { return (400, try fail(Self.invalidPortMessage)) }
                 var config = runtime.config
                 if let v = body.name { config.name = v }
                 if let v = body.command { config.command = v }
@@ -460,6 +466,13 @@ final class ControlServer {
         return (MemorySize.minimumLimitBytes...MemorySize.maximumLimitBytes).contains(bytes)
     }
 
+    private static let invalidPortMessage =
+        "Port must be between \(PortNumber.range.lowerBound) and \(PortNumber.range.upperBound)"
+
+    private func validPort(_ port: Int?) -> Bool {
+        port.map(PortNumber.isValid) ?? true
+    }
+
     private func validActions(_ actions: [ServerAction]) -> Bool {
         var seen = Set<String>()
         return actions.allSatisfy { action in
@@ -514,7 +527,8 @@ struct HTTPRequest {
 
         method = String(parts[0])
         let target = String(parts[1])
-        let split = target.split(separator: "?", maxSplits: 1)
+        // Keep empty parts: a target of "?" would otherwise split into nothing.
+        let split = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
         path = String(split[0])
         if split.count > 1 {
             var parsed: [String: String] = [:]

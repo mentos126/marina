@@ -292,6 +292,8 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
             temporaryStoppedByUser = true
         }
         guard let process, process.running, process.shellPid > 0 else {
+            // A launch still queued by spawn() must not go through after this.
+            if process?.shellPid == 0 { process = nil }
             takeoverPending = false
             if isTemporaryJob, temporaryFinishedAt == nil { temporaryFinishedAt = Date() }
             timeoutWork?.cancel()
@@ -353,7 +355,9 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
 
         logs.note("starting: \(config.command)  (cwd: \(dir))")
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            // A stop or restart may have run since this launch was queued. The
+            // state cannot tell: a late health answer can already have changed it.
+            guard let self, self.process === proc else { return }
             let view = self.terminalView()
             view.feed(text: "\u{1B}[2m[marina] \(self.config.command)\u{1B}[0m\r\n")
             proc.startProcess(
@@ -529,7 +533,8 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
         }
     }
 
-    private func handleHealthResult(_ ok: Bool) {
+    /// Not private so a test can deliver a late answer at a precise moment.
+    func handleHealthResult(_ ok: Bool) {
         guard isRunning else { return }
         // A steady server gives the same answer every probe. Publishing it
         // anyway redrew every view bound to this runtime and, through

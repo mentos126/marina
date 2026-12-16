@@ -800,7 +800,9 @@ final class Supervisor: ObservableObject {
     }
 
     func nextAvailablePort(startingAt start: Int = 3000, excluding serverID: String? = nil) -> Int {
-        for port in max(1, start)...65_535 {
+        // `start` is often "the taken port + 1", which can fall off the end.
+        let first = PortNumber.isValid(start) ? start : 3000
+        for port in first...PortNumber.range.upperBound {
             if server(configuredOn: port, excluding: serverID) == nil, PortInspector.occupant(of: port) == nil {
                 return port
             }
