@@ -913,7 +913,7 @@ private enum ForeverManager {
         guard bootstrap.status == 0 else {
             throw ValidationError("launchctl bootstrap failed: \(bootstrap.output)")
         }
-        guard waitForAPI(options: options) else {
+        guard try waitForAPI(options: options) else {
             throw ValidationError("launchd loaded Marina, but its control API did not become reachable.")
         }
         try restore(activeServers, options: options)
@@ -927,7 +927,7 @@ private enum ForeverManager {
 
         if !activeServers.isEmpty {
             let c = client(options)
-            guard c.launchAppIfNeeded(), waitForAPI(options: options) else {
+            guard try c.launchAppIfNeeded(), try waitForAPI(options: options) else {
                 throw ValidationError("Launch at login was disabled, but Marina could not be relaunched.")
             }
             try restore(activeServers, options: options)
@@ -939,7 +939,7 @@ private enum ForeverManager {
         let c = client(options)
         var active: [String] = []
 
-        if c.isReachable() {
+        if try c.isReachable() {
             let status = try c.get("status", as: MarinaStatus.self)
             active = status.projects.flatMap(\.servers).filter {
                 $0.state != .stopped && $0.state != .failed
@@ -950,7 +950,7 @@ private enum ForeverManager {
                 as: MarinaAPI.ActionResponse.self, autoLaunch: false
             )
             let deadline = Date().addingTimeInterval(10)
-            while Date() < deadline, c.isReachable(timeout: 0.3) {
+            while Date() < deadline, try c.isReachable(timeout: 0.3) {
                 Thread.sleep(forTimeInterval: 0.2)
             }
         }
@@ -985,11 +985,11 @@ private enum ForeverManager {
         pids.filter { kill($0, 0) == 0 }.forEach { _ = kill($0, SIGKILL) }
     }
 
-    private static func waitForAPI(options: GlobalOptions) -> Bool {
+    private static func waitForAPI(options: GlobalOptions) throws -> Bool {
         let c = client(options)
         let deadline = Date().addingTimeInterval(20)
         while Date() < deadline {
-            if c.isReachable(timeout: 0.5) { return true }
+            if try c.isReachable(timeout: 0.5) { return true }
             Thread.sleep(forTimeInterval: 0.3)
         }
         return false

@@ -43,6 +43,8 @@ final class Supervisor: ObservableObject {
     @Published private(set) var memoryLimitRestarts: [String: MemoryLimitRestartEvent] = [:]
     /// Bumped on any runtime state change so SwiftUI redraws the lists.
     @Published private(set) var revision: Int = 0
+    /// Why the control API is not listening, or nil when it is.
+    @Published var controlAPIProblem: String?
     /// A Marina window is on screen and not fully covered. Screens that poll on
     /// their own — Ports runs `lsof` — watch this to stand down when hidden.
     @Published private(set) var uiIsVisible: Bool = false
@@ -463,7 +465,8 @@ final class Supervisor: ObservableObject {
     }
 
     var hasProblem: Bool {
-        runtimes.values.contains { $0.state == .failed || $0.state == .unhealthy }
+        controlAPIProblem != nil
+            || runtimes.values.contains { $0.state == .failed || $0.state == .unhealthy }
     }
 
     // MARK: - Actions
