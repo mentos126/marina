@@ -1,12 +1,19 @@
-/// Removes the control strings that make SwiftTerm decode an image: DCS (sixel)
-/// and APC (Kitty graphics). Their sizes come from the output itself, so a few
-/// bytes could stall the main queue or exhaust memory.
+/// Removes the sequences a development server has no use for and that SwiftTerm
+/// handles with values taken from the output itself:
+/// - DCS (sixel) and APC (Kitty graphics) strings, which decode images;
+/// - `CSI … y`, which asks for a checksum of the screen;
+/// - private modes 40 (80/132 columns) and 69 (left and right margins).
 ///
 /// Feed every slice of one process through the same value: a sequence can be
 /// split anywhere. OSC 1337 images are disabled on the terminal itself.
-struct TerminalImageFilter {
+struct TerminalOutputFilter {
     private enum State { case ground, escape, csi, osc, drop }
     private var state = State.ground
+    /// The CSI being read: whether it starts with `?`, and its current parameter.
+    private var isPrivate = false
+    private var parameter = 0
+
+    private static let blockedModes: Set<Int> = [40, 69]
 
     mutating func filter(_ input: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
         var out: [UInt8] = []
@@ -32,7 +39,24 @@ struct TerminalImageFilter {
                 }
                 out.append(byte)
                 continue
-            case .ground, .escape, .csi:
+            case .csi:
+                switch byte {
+                case 0x30...0x39:
+                    parameter = min(parameter * 10 + Int(byte - 0x30), Int(UInt16.max))
+                case 0x3F:
+                    isPrivate = true
+                case 0x3A, 0x3B, 0x68:  // ":", ";" and "h" end a parameter
+                    // One more digit makes it a mode SwiftTerm does not know,
+                    // and leaves the other modes of the sequence as they were.
+                    if isPrivate, Self.blockedModes.contains(parameter) { out.append(0x30) }
+                    parameter = 0
+                case 0x79:  // "y"
+                    out.append(0x1A)  // SUB cancels the sequence. CAN does not.
+                    state = .ground
+                    continue
+                default: break
+                }
+            case .ground, .escape:
                 break
             }
 
@@ -50,7 +74,11 @@ struct TerminalImageFilter {
             out.append(byte)
             switch (state, byte) {
             case (_, 0x1B): state = .escape
-            case (.escape, 0x5B), (.escape, 0x9B), (.csi, 0x9B): state = .csi
+            case (_, 0x1A): state = .ground
+            case (.escape, 0x5B), (.escape, 0x9B), (.csi, 0x9B):
+                state = .csi
+                isPrivate = false
+                parameter = 0
             case (.escape, 0x5D), (.escape, 0x9D), (.csi, 0x9D): state = .osc
             case (.escape, 0x30...0x7E), (.csi, 0x40...0x7E): state = .ground
             default: break

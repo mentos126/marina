@@ -10,7 +10,8 @@ let package = Package(
         .library(name: "MarinaCore", targets: ["MarinaCore"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.2.0"),
+        // 1.99.x are previews of SwiftTerm 2.0: `from:` would pick them.
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", "1.21.0"..<"1.99.0"),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.3.0"),
     ],
     targets: [

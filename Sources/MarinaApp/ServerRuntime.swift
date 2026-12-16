@@ -35,7 +35,7 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
     private let logs: LogStore
     private var process: LocalProcess?
     private var terminal: TerminalView?
-    private var imageFilter = TerminalImageFilter()
+    private var outputFilter = TerminalOutputFilter()
 
     /// Set while a stop was requested by the user or an agent, so the exit is not
     /// treated as a crash.
@@ -179,7 +179,7 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
     /// Must be called on the main thread.
     func terminalView() -> TerminalView {
         if let terminal { return terminal }
-        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 480))
+        let view = ServerTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 480))
         view.terminalDelegate = self
         view.font = Self.terminalFont
         view.nativeForegroundColor = TerminalTheme.foreground
@@ -190,7 +190,7 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
         view.caretTextColor = TerminalTheme.background
         view.selectedTextBackgroundColor = NSColor(srgbRed: 0.16, green: 0.22, blue: 0.32, alpha: 1)
         view.selectedTextForegroundColor = NSColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 1)
-        // Inline images (OSC 1337) are sized by the output: see TerminalImageFilter.
+        // Inline images (OSC 1337) are sized by the output: see TerminalOutputFilter.
         view.getTerminal().registerOscHandler(code: 1337) { _ in }
         terminal = view
         return view
@@ -364,7 +364,7 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
             let view = self.terminalView()
             view.feed(text: "\u{1B}[2m[marina] \(self.config.command)\u{1B}[0m\r\n")
             // The line above closed any sequence the previous process left open.
-            self.imageFilter = TerminalImageFilter()
+            self.outputFilter = TerminalOutputFilter()
             proc.startProcess(
                 executable: "/bin/zsh",
                 args: ["-l", "-c", self.config.command],
@@ -684,7 +684,7 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
         logs.append(bytes: slice)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            let safe = self.imageFilter.filter(slice)
+            let safe = self.outputFilter.filter(slice)
             self.terminal?.feed(byteArray: safe)
         }
     }
