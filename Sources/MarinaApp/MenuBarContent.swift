@@ -17,6 +17,7 @@ struct MenuBarContent: View {
             header
 
             Divider()
+            ControlAPIProblemBanner()
 
             if supervisor.projects.isEmpty {
                 emptyState

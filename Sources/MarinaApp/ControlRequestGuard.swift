@@ -23,6 +23,12 @@ struct ControlRequestGuard {
 
     let port: Int
     let token: String
+    private let challenges = ControlChallenges()
+
+    init(port: Int, token: String) {
+        self.port = port
+        self.token = token
+    }
 
     private var allowedHosts: Set<String> {
         var hosts: Set<String> = ["127.0.0.1:\(port)", "localhost:\(port)", "[::1]:\(port)"]
@@ -59,6 +65,12 @@ struct ControlRequestGuard {
             }
         }
 
+        // Refused even where no token is needed: a signed caller expects the
+        // full answer, not the reduced one an anonymous caller gets.
+        if request.signature == .refused {
+            return Rejection(status: 401, message: "The request signature is invalid or expired")
+        }
+
         if !Self.tokenFreePaths.contains(request.path) {
             guard hasValidToken(request) else {
                 return Rejection(
@@ -71,7 +83,31 @@ struct ControlRequestGuard {
         return nil
     }
 
+    /// What `/ping` answers to a client that asks for proof before it says more.
+    func proof(forNonce nonce: String) -> (challenge: String, proof: String) {
+        let challenge = challenges.issue()
+        return (challenge, ControlProof.server(token: token, port: port, nonce: nonce, challenge: challenge))
+    }
+
+    /// Spends the challenge, so call it once per request. The signature comes
+    /// first: only a token holder can make the app remember a challenge.
+    func checkSignature(of request: HTTPRequest) -> HTTPRequest.Signature {
+        guard let sent = ControlProof.parse(authorization: request.headers["authorization"]) else { return .absent }
+        let expected = ControlProof.client(
+            token: token,
+            method: request.method,
+            target: request.target,
+            challenge: sent.challenge,
+            body: request.body
+        )
+        guard ControlToken.matches(sent.signature, expected), challenges.redeem(sent.challenge) else {
+            return .refused
+        }
+        return .valid
+    }
+
     func hasValidToken(_ request: HTTPRequest) -> Bool {
+        if request.signature == .valid { return true }
         guard let presented = request.bearerToken else { return false }
         return ControlToken.matches(presented, token)
     }

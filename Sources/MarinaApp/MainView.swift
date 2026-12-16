@@ -68,9 +68,12 @@ struct MainView: View {
         } detail: {
             detail
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if !agentOnboardingDismissed {
-                        AgentOnboardingCard(setup: agentSetup) {
-                            agentOnboardingDismissed = true
+                    VStack(spacing: 0) {
+                        ControlAPIProblemBanner()
+                        if !agentOnboardingDismissed {
+                            AgentOnboardingCard(setup: agentSetup) {
+                                agentOnboardingDismissed = true
+                            }
                         }
                     }
                 }

@@ -27,17 +27,30 @@ public enum ControlToken {
         return token.isEmpty ? nil : token
     }
 
-    /// Returns the existing token, or writes a fresh one. Called by the app as it
-    /// starts the control server.
+    /// Returns the existing token, or writes a fresh one. Called by the app once
+    /// its control server owns the port.
+    ///
+    /// Earlier clients sent the token itself with each request, so a token
+    /// generated for them is replaced once. One the user wrote is kept.
     @discardableResult
     public static func loadOrCreate(at url: URL = MarinaPaths.tokenFile) -> String {
-        if let existing = read(from: url) { return existing }
+        if let existing = read(from: url), !isEarlierFormat(existing) { return existing }
         let token = generate()
         write(token, to: url)
         return token
     }
 
-    static func generate() -> String {
+    /// Marks a token that Marina has never sent over the port.
+    private static let prefix = "m2_"
+
+    private static func isEarlierFormat(_ token: String) -> Bool {
+        token.utf8.count == 64 && token.allSatisfy(\.isHexDigit)
+    }
+
+    static func generate() -> String { prefix + randomHex() }
+
+    /// 32 random bytes, hex-encoded.
+    public static func randomHex() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
         if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
             // Swift's default generator is also seeded from the system CSPRNG.

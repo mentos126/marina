@@ -159,8 +159,9 @@ final class ControlSecurityTests: XCTestCase {
 
         let created = ControlToken.loadOrCreate(at: url)
 
-        XCTAssertEqual(created.count, 64)
-        XCTAssertTrue(created.allSatisfy { $0.isHexDigit })
+        XCTAssertTrue(created.hasPrefix("m2_"))
+        XCTAssertEqual(created.count, 67)
+        XCTAssertTrue(created.dropFirst(3).allSatisfy { $0.isHexDigit })
         XCTAssertEqual(ControlToken.loadOrCreate(at: url), created, "must be stable across launches")
         XCTAssertEqual(ControlToken.read(from: url), created)
 
@@ -169,6 +170,20 @@ final class ControlSecurityTests: XCTestCase {
         let directoryMode = try FileManager.default
             .attributesOfItem(atPath: directory.path)[.posixPermissions] as? Int
         XCTAssertEqual(directoryMode, 0o700)
+    }
+
+    func testATokenEarlierClientsSentIsReplacedOnce() throws {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        try Data((token + "\n").utf8).write(to: url)
+        let replaced = ControlToken.loadOrCreate(at: url)
+        XCTAssertNotEqual(replaced, token)
+        XCTAssertEqual(ControlToken.read(from: url), replaced)
+        XCTAssertEqual(ControlToken.loadOrCreate(at: url), replaced)
+
+        try Data("chosen-by-the-user".utf8).write(to: url)
+        XCTAssertEqual(ControlToken.loadOrCreate(at: url), "chosen-by-the-user")
     }
 
     func testTokenComparisonRejectsPrefixesAndEmptyValues() {

@@ -185,3 +185,30 @@ extension Date {
         return "\(hours / 24)d \(hours % 24)h"
     }
 }
+
+/// Says that the CLI and the agents cannot reach Marina, and why.
+struct ControlAPIProblemBanner: View {
+    @EnvironmentObject private var supervisor: Supervisor
+
+    var body: some View {
+        if let problem = supervisor.controlAPIProblem {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("The marina command cannot reach the app")
+                        .font(.system(size: 12, weight: .medium))
+                    Text(problem)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(Color.orange.opacity(0.12))
+        }
+    }
+}

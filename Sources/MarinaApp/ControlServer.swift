@@ -22,7 +22,7 @@ final class ControlServer {
     private(set) var port: Int
     private var requestGuard: ControlRequestGuard?
 
-    /// `start()` sets the guard; a test passes one to route without a socket.
+    /// `start()` sets the guard; a test passes one to leave the user's token alone.
     init(supervisor: Supervisor, port: Int, requestGuard: ControlRequestGuard? = nil) {
         self.supervisor = supervisor
         self.port = port
@@ -31,10 +31,8 @@ final class ControlServer {
 
     func start() {
         stop()
-        // Writes ~/.config/marina/token at 0600 on first launch.
-        requestGuard = ControlRequestGuard(port: port, token: ControlToken.loadOrCreate())
         guard let rawPort = UInt16(exactly: port), let nwPort = NWEndpoint.Port(rawValue: rawPort) else {
-            NSLog("[marina] control API not started: \(port) is not a valid port")
+            report("\(port) is not a valid port.")
             return
         }
         let params = NWParameters.tcp
@@ -47,16 +45,37 @@ final class ControlServer {
             listener.newConnectionHandler = { [weak self] connection in
                 self?.handle(connection)
             }
-            listener.stateUpdateHandler = { state in
-                if case .failed(let error) = state {
-                    NSLog("[marina] control API failed: \(error)")
+            listener.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    // Only once the port is ours: a second copy of the app must
+                    // not replace the token the first one is using.
+                    if self.requestGuard == nil {
+                        self.requestGuard = ControlRequestGuard(port: self.port, token: ControlToken.loadOrCreate())
+                    }
+                    self.report(nil)
+                case .waiting(let error), .failed(let error):
+                    self.report(
+                        error == .posix(.EADDRINUSE)
+                            ? "Another process holds port \(self.port). Stop it, then reopen Marina."
+                            : "Port \(self.port) is unavailable: \(error.localizedDescription)"
+                    )
+                default:
+                    break
                 }
             }
             listener.start(queue: queue)
             self.listener = listener
         } catch {
-            NSLog("[marina] could not bind control API on \(port): \(error)")
+            report("Port \(port) is unavailable: \(error.localizedDescription)")
         }
+    }
+
+    /// Shown in the app: without its API, the CLI and the agents cannot reach it.
+    private func report(_ problem: String?) {
+        if let problem { NSLog("[marina] control API unavailable: \(problem)") }
+        DispatchQueue.main.async { self.supervisor.controlAPIProblem = problem }
     }
 
     func stop() {
@@ -97,11 +116,17 @@ final class ControlServer {
     }
 
     private func respond(to request: HTTPRequest, on connection: NWConnection) {
-        if let rejection = requestGuard?.rejection(for: request) {
+        guard let requestGuard else {
+            send(status: 503, message: "Marina is still starting", on: connection)
+            return
+        }
+        var request = request
+        request.signature = requestGuard.checkSignature(of: request)
+        if let rejection = requestGuard.rejection(for: request) {
             send(status: rejection.status, message: rejection.message, on: connection)
             return
         }
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [request] in
             let (status, body) = self.route(request)
             self.send(status: status, body: body, on: connection)
         }
@@ -131,7 +156,13 @@ final class ControlServer {
         do {
             switch (request.method, request.path) {
             case ("GET", "/ping"):
-                return (200, try ok(["pong": marinaVersion]))
+                var reply = ["pong": marinaVersion]
+                if let nonce = request.headers[ControlProof.nonceHeader], ControlProof.isNonce(nonce),
+                   let answer = requestGuard?.proof(forNonce: nonce) {
+                    reply["challenge"] = answer.challenge
+                    reply["proof"] = answer.proof
+                }
+                return (200, try ok(reply))
 
             case ("GET", "/status"):
                 // A CLI reading metrics counts as an observer: it keeps the
@@ -525,13 +556,19 @@ struct HTTPRequest {
         let message: String
     }
 
+    enum Signature { case absent, valid, refused }
+
     let method: String
+    /// Path and query exactly as received, which is what a client signs.
+    let target: String
     let path: String
     let query: [String: String]
     /// Header names lowercased. A repeated header keeps its first value, so a
     /// smuggled second copy cannot override the one that was validated.
     let headers: [String: String]
     let body: Data
+    /// Set by the server once it has checked the request.
+    var signature = Signature.absent
 
     var bearerToken: String? {
         guard let value = headers["authorization"] else { return nil }
@@ -551,7 +588,7 @@ struct HTTPRequest {
         guard parts.count >= 2 else { return nil }
 
         method = String(parts[0])
-        let target = String(parts[1])
+        target = String(parts[1])
         // Keep empty parts: a target of "?" would otherwise split into nothing.
         let split = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
         path = String(split[0])
