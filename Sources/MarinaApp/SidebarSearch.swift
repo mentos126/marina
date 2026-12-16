@@ -137,7 +137,6 @@ struct SidebarSearchField: View {
         .padding(.horizontal, 10)
         .padding(.top, 8)
         .padding(.bottom, 6)
-        .background(.bar)
         .help("Filter the sidebar by project, server, or port")
     }
 }
