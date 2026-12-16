@@ -28,20 +28,41 @@ for arg in "$@"; do
   esac
 done
 
+# SwiftTerm ships a Metal shader that Marina does not use. The default build
+# system compiles it, which needs a separate Xcode download; the native one
+# copies its source.
+BUILD_SYSTEM=""
+if ! xcrun metal --version >/dev/null 2>&1; then
+  BUILD_SYSTEM="native"
+fi
+
+swift_build() {
+  swift build ${BUILD_SYSTEM:+--build-system "$BUILD_SYSTEM"} "$@"
+}
+
+# Writes into the file instead of replacing it, so a symlink stays one.
+overwrite() {
+  cat "$1" > "$2"
+  rm -f "$1"
+}
+
 echo "==> Building (release)"
+if [ -n "$BUILD_SYSTEM" ]; then
+  echo "    Metal Toolchain not installed, using the $BUILD_SYSTEM build system"
+fi
 cd "$ROOT"
 if [ "$RELEASE" -eq 1 ]; then
-  swift build -c release --triple arm64-apple-macosx14.0 --product MarinaApp
-  swift build -c release --triple x86_64-apple-macosx14.0 --product MarinaApp
-  swift build -c release --triple arm64-apple-macosx14.0 --product marina
-  swift build -c release --triple x86_64-apple-macosx14.0 --product marina
-  ARM64_BIN_DIR="$(swift build -c release --triple arm64-apple-macosx14.0 --show-bin-path)"
-  X86_64_BIN_DIR="$(swift build -c release --triple x86_64-apple-macosx14.0 --show-bin-path)"
+  swift_build -c release --triple arm64-apple-macosx14.0 --product MarinaApp
+  swift_build -c release --triple x86_64-apple-macosx14.0 --product MarinaApp
+  swift_build -c release --triple arm64-apple-macosx14.0 --product marina
+  swift_build -c release --triple x86_64-apple-macosx14.0 --product marina
+  ARM64_BIN_DIR="$(swift_build -c release --triple arm64-apple-macosx14.0 --show-bin-path)"
+  X86_64_BIN_DIR="$(swift_build -c release --triple x86_64-apple-macosx14.0 --show-bin-path)"
   BIN_DIR="$ARM64_BIN_DIR"
 else
-  swift build -c release --product MarinaApp
-  swift build -c release --product marina
-  BIN_DIR="$(swift build -c release --show-bin-path)"
+  swift_build -c release --product MarinaApp
+  swift_build -c release --product marina
+  BIN_DIR="$(swift_build -c release --show-bin-path)"
 fi
 
 VERSION="$(grep -o '"[0-9][^"]*"' "$ROOT/Sources/MarinaCore/Version.swift" | tr -d '"')"
@@ -274,7 +295,7 @@ RULE
         dropping && /<!-- portly:managed-rule:end -->/ { dropping = 0; next }
         !dropping { print }
       ' "$AGENTS_FILE" > "$STRIPPED_RULES"
-      mv "$STRIPPED_RULES" "$AGENTS_FILE"
+      overwrite "$STRIPPED_RULES" "$AGENTS_FILE"
       echo "    $AGENTS_FILE (rules from the old name removed)"
     fi
 
@@ -290,7 +311,7 @@ RULE
         replacing && /<!-- marina:managed-rule:end -->/ { replacing = 0; next }
         !replacing { print }
       ' "$AGENTS_FILE" > "$UPDATED_RULES"
-      mv "$UPDATED_RULES" "$AGENTS_FILE"
+      overwrite "$UPDATED_RULES" "$AGENTS_FILE"
       echo "    $AGENTS_FILE (Marina rules updated)"
     else
       if [ -s "$AGENTS_FILE" ]; then printf '\n' >> "$AGENTS_FILE"; fi
