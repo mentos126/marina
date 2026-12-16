@@ -35,6 +35,7 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
     private let logs: LogStore
     private var process: LocalProcess?
     private var terminal: TerminalView?
+    private var imageFilter = TerminalImageFilter()
 
     /// Set while a stop was requested by the user or an agent, so the exit is not
     /// treated as a crash.
@@ -189,6 +190,8 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
         view.caretTextColor = TerminalTheme.background
         view.selectedTextBackgroundColor = NSColor(srgbRed: 0.16, green: 0.22, blue: 0.32, alpha: 1)
         view.selectedTextForegroundColor = NSColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 1)
+        // Inline images (OSC 1337) are sized by the output: see TerminalImageFilter.
+        view.getTerminal().registerOscHandler(code: 1337) { _ in }
         terminal = view
         return view
     }
@@ -360,6 +363,8 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
             guard let self, self.process === proc else { return }
             let view = self.terminalView()
             view.feed(text: "\u{1B}[2m[marina] \(self.config.command)\u{1B}[0m\r\n")
+            // The line above closed any sequence the previous process left open.
+            self.imageFilter = TerminalImageFilter()
             proc.startProcess(
                 executable: "/bin/zsh",
                 args: ["-l", "-c", self.config.command],
@@ -678,7 +683,9 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
     func dataReceived(slice: ArraySlice<UInt8>) {
         logs.append(bytes: slice)
         DispatchQueue.main.async { [weak self] in
-            self?.terminal?.feed(byteArray: slice)
+            guard let self else { return }
+            let safe = self.imageFilter.filter(slice)
+            self.terminal?.feed(byteArray: safe)
         }
     }
 
@@ -712,11 +719,9 @@ final class ServerRuntime: NSObject, ObservableObject, LocalProcessDelegate, Ter
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
-    func clipboardCopy(source: TerminalView, content: Data) {
-        guard let text = String(data: content, encoding: .utf8) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
+    /// OSC 52 comes from server output, not from the user: it must not touch the
+    /// shared clipboard. Copying a selection does not go through here.
+    func clipboardCopy(source: TerminalView, content: Data) {}
 
     func bell(source: TerminalView) {}
 

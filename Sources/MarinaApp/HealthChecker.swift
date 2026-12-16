@@ -56,7 +56,8 @@ enum HealthChecker {
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
-        URLSession(configuration: config).dataTask(with: request) { _, response, error in
+        let session = URLSession(configuration: config, delegate: RedirectRefuser(), delegateQueue: nil)
+        session.dataTask(with: request) { _, response, error in
             guard error == nil, let http = response as? HTTPURLResponse else {
                 completion(false)
                 return
@@ -67,6 +68,22 @@ enum HealthChecker {
                 completion((200..<400).contains(http.statusCode))
             }
         }.resume()
+        // The session keeps its delegate alive until it is invalidated.
+        session.finishTasksAndInvalidate()
+    }
+
+    /// Only the configured URL is requested. A redirect is the target's answer,
+    /// and is judged on its own status.
+    private final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
     }
 
     /// Full check for one server, on a background queue.

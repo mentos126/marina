@@ -16,7 +16,9 @@ struct ControlRequestGuard {
 
     /// Routes the sandboxed App Store companion needs. They cannot read an
     /// environment, a log, or run a new command: at worst they start or stop a
-    /// command this user already configured. Everything else needs the token.
+    /// server this user already configured. Without the token they also hide
+    /// commands and paths, and cannot run a temporary job again. Everything else
+    /// needs the token.
     static let tokenFreePaths: Set<String> = ["/ping", "/status", "/start", "/stop", "/restart"]
 
     let port: Int
@@ -58,8 +60,7 @@ struct ControlRequestGuard {
         }
 
         if !Self.tokenFreePaths.contains(request.path) {
-            guard let presented = request.bearerToken,
-                  ControlToken.matches(presented, token) else {
+            guard hasValidToken(request) else {
                 return Rejection(
                     status: 401,
                     message: "\(request.path) needs the API token from ~/.config/marina/token"
@@ -68,5 +69,29 @@ struct ControlRequestGuard {
         }
 
         return nil
+    }
+
+    func hasValidToken(_ request: HTTPRequest) -> Bool {
+        guard let presented = request.bearerToken else { return false }
+        return ControlToken.matches(presented, token)
+    }
+}
+
+extension MarinaStatus {
+    /// What a caller without the token may read: names, states and metrics, but
+    /// no command line or path, since a command can hold a secret.
+    var withoutCommands: MarinaStatus {
+        var status = self
+        for p in status.projects.indices {
+            status.projects[p].root = ""
+            for s in status.projects[p].servers.indices {
+                status.projects[p].servers[s].command = ""
+                status.projects[p].servers[s].directory = ""
+                status.projects[p].servers[s].lastError = nil
+            }
+        }
+        // A temporary job is named after its command by default.
+        status.temporaryServers = []
+        return status
     }
 }

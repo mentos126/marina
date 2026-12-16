@@ -22,9 +22,11 @@ final class ControlServer {
     private(set) var port: Int
     private var requestGuard: ControlRequestGuard?
 
-    init(supervisor: Supervisor, port: Int) {
+    /// `start()` sets the guard; a test passes one to route without a socket.
+    init(supervisor: Supervisor, port: Int, requestGuard: ControlRequestGuard? = nil) {
         self.supervisor = supervisor
         self.port = port
+        self.requestGuard = requestGuard
     }
 
     func start() {
@@ -124,7 +126,8 @@ final class ControlServer {
 
     // MARK: - Routing
 
-    private func route(_ request: HTTPRequest) -> (Int, Data) {
+    func route(_ request: HTTPRequest) -> (Int, Data) {
+        let hasToken = requestGuard?.hasValidToken(request) == true
         do {
             switch (request.method, request.path) {
             case ("GET", "/ping"):
@@ -134,14 +137,14 @@ final class ControlServer {
                 // A CLI reading metrics counts as an observer: it keeps the
                 // sampler warm and refreshes a sample the idle cadence let age.
                 supervisor.noteControlAPIActivity()
-                return (200, try ok(supervisor.status))
+                return (200, try ok(hasToken ? supervisor.status : supervisor.status.withoutCommands))
 
             case ("GET", "/config"):
                 return (200, try ok(supervisor.settings))
 
             case ("POST", "/start"), ("POST", "/stop"), ("POST", "/restart"):
                 let body: MarinaAPI.TargetRequest = try request.decode()
-                return (200, try ok(try act(request.path, body)))
+                return (200, try ok(try act(request.path, body, hasToken: hasToken)))
 
             case ("GET", "/logs"):
                 let query = request.query["server"] ?? ""
@@ -416,6 +419,8 @@ final class ControlServer {
             default:
                 return (404, try fail("Unknown endpoint \(request.method) \(request.path)"))
             }
+        } catch let error as TokenRequired {
+            return (401, (try? fail(error.message)) ?? Data())
         } catch let error as HTTPRequest.DecodeError {
             return (400, (try? fail(error.message)) ?? Data())
         } catch {
@@ -423,15 +428,32 @@ final class ControlServer {
         }
     }
 
-    private func act(_ path: String, _ target: MarinaAPI.TargetRequest) throws -> MarinaAPI.ActionResponse {
+    private struct TokenRequired: Error {
+        let message: String
+    }
+
+    /// These verbs are reachable without the token, but only on configured
+    /// servers: running a one-shot job needs it, so running one again does too.
+    private func act(
+        _ path: String,
+        _ target: MarinaAPI.TargetRequest,
+        hasToken: Bool
+    ) throws -> MarinaAPI.ActionResponse {
         let verb = String(path.dropFirst())
 
         if let query = target.server {
             guard let runtime = supervisor.resolveServer(query) else {
                 throw HTTPRequest.DecodeError(message: "No server matching '\(query)'")
             }
+            guard hasToken || verb == "stop" || !runtime.isTemporaryJob else {
+                throw TokenRequired(
+                    message: "Running a temporary job again needs the API token from ~/.config/marina/token"
+                )
+            }
             apply(verb, to: runtime)
-            return MarinaAPI.ActionResponse(affected: [runtime.id], message: "\(verb) \(runtime.config.name)")
+            // A temporary job is named after its command by default.
+            let label = hasToken || !runtime.isTemporaryJob ? runtime.config.name : runtime.id
+            return MarinaAPI.ActionResponse(affected: [runtime.id], message: "\(verb) \(label)")
         }
 
         if let query = target.project {
@@ -447,6 +469,9 @@ final class ControlServer {
         }
 
         // No target: act on everything. Only meaningful for stop.
+        guard verb == "stop" else {
+            throw HTTPRequest.DecodeError(message: "\(verb) needs a server or a project")
+        }
         let all = Array(supervisor.runtimes.values)
         all.forEach { apply(verb, to: $0) }
         return MarinaAPI.ActionResponse(affected: all.map(\.id), message: "\(verb) all servers")

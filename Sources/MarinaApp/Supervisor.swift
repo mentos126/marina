@@ -66,8 +66,9 @@ final class Supervisor: ObservableObject {
 
     var settings: MarinaConfig { store.config }
 
-    private init() {
-        store = ConfigStore()
+    /// The app uses `shared`. A test passes a store that is not the user's.
+    init(store: ConfigStore = ConfigStore()) {
+        self.store = store
         projects = store.config.projects
         syncRuntimes()
         store.onExternalChange = { [weak self] config in
