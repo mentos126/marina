@@ -62,7 +62,9 @@ processes.
 `/ping`, `/status`, `/start`, `/stop`, and `/restart` are reachable without the
 token. The sandboxed App Store companion is the reason: it cannot read
 `~/.config/marina/token`. None of these routes can read an environment, read a
-log, or run a new command. Adding a route to that allowlist requires security
+log, or run a new command. Without the token, `/status` leaves out command lines,
+paths, error messages, and temporary jobs, and `/start` and `/restart` refuse
+temporary jobs, whose launch needs the token in the first place. Adding a route to that allowlist requires security
 review.
 
 ### No outbound network
@@ -80,9 +82,17 @@ update-feed key into the bundle, or if analytics code reappears. Adding an
 outbound request of any kind requires explicit security review.
 
 Two network paths remain, both user-initiated: a server's `healthURL` is fetched
-exactly as configured, so a full remote URL is requested as written; and the
+exactly as configured, so a full remote URL is requested as written, and a
+redirect is never followed; and the
 supervised servers are the user's own processes, which Marina neither proxies nor
 inspects.
+
+### Terminal output
+
+A server can print text it did not write, such as a request value. Its output
+cannot change the clipboard (OSC 52 is ignored), and image sequences (sixel,
+Kitty, iTerm2) are removed before they reach the terminal, because their size is
+chosen by the output. Logs go through their own cleaning.
 
 ### Data at rest
 

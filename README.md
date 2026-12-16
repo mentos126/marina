@@ -84,7 +84,7 @@ lsof -nP -i -a -p "$(pgrep -x Marina)"
 
 Two things do use the network, and both are yours to trigger:
 
-- A server's `healthURL` is fetched as you configure it. A path such as `/api/health` stays on `localhost`; a full remote URL is requested as written, because you asked for that check.
+- A server's `healthURL` is fetched as you configure it. A path such as `/api/health` stays on `localhost`; a full remote URL is requested as written, because you asked for that check. Redirects are not followed: the redirect itself is the answer, and counts as healthy unless you set another expected status.
 - The servers Marina supervises are your own processes and make whatever calls they make. Marina does not proxy or inspect them.
 
 ## CLI
@@ -197,7 +197,7 @@ Every route that can read secrets or run a command also needs the token from `~/
 curl -H "Authorization: Bearer $(cat ~/.config/marina/token)" http://127.0.0.1:7737/config
 ```
 
-`MARINA_TOKEN` overrides the file. The CLI reads it for you, so `marina` needs no setup. `/ping`, `/status`, `/start`, `/stop`, and `/restart` stay reachable without the token so the sandboxed App Store companion, which cannot read the file, keeps working; none of them can read an environment or a log. Routes marked below with a lock need the token.
+`MARINA_TOKEN` overrides the file. The CLI reads it for you, so `marina` needs no setup. `/ping`, `/status`, `/start`, `/stop`, and `/restart` stay reachable without the token so the sandboxed App Store companion, which cannot read the file, keeps working; none of them can read an environment or a log. Without the token, `/status` omits commands, paths, errors and temporary jobs, and `/start` and `/restart` refuse temporary jobs. Routes marked below with a lock need the token.
 
 | Method | Route | Purpose |
 | --- | --- | --- |

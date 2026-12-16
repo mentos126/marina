@@ -27,7 +27,8 @@ public struct ServerConfig: Codable, Identifiable, Hashable {
     /// Optional HTTP health check. Either a path ("/api/health") resolved against
     /// http://127.0.0.1:<port>, or a full URL.
     public var healthURL: String?
-    /// Expected HTTP status for the health URL. Any 2xx/3xx if nil.
+    /// Expected HTTP status for the health URL. Any 2xx/3xx if nil. Redirects are
+    /// not followed, so this is compared with the 3xx status itself.
     public var healthStatus: Int?
     /// When false, a crash leaves the server stopped instead of restarting it.
     public var autoRestart: Bool
