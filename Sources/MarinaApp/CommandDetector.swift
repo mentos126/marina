@@ -1,4 +1,5 @@
 import Foundation
+import MarinaCore
 
 /// Reads a project folder and guesses the dev servers it can run, so adding a
 /// server is picking a row instead of remembering the exact incantation.
@@ -199,7 +200,7 @@ enum CommandDetector {
                 let regex = try? NSRegularExpression(pattern: pattern),
                 let match = regex.firstMatch(in: script, range: NSRange(script.startIndex..., in: script)),
                 let range = Range(match.range(at: 1), in: script),
-                let port = Int(script[range])
+                let port = PortNumber.parse(script[range])
             else { continue }
             return port
         }
@@ -207,7 +208,8 @@ enum CommandDetector {
     }
 
     private static func nextAvailablePort(startingAt port: Int, reservedPorts: Set<Int>) -> Int {
-        for candidate in port...65_535 {
+        guard PortNumber.isValid(port) else { return port }
+        for candidate in port...PortNumber.range.upperBound {
             if !reservedPorts.contains(candidate), PortInspector.occupant(of: candidate) == nil {
                 return candidate
             }
@@ -222,7 +224,7 @@ enum CommandDetector {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 guard trimmed.hasPrefix("PORT=") else { continue }
                 let value = trimmed.dropFirst("PORT=".count).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
-                if let port = Int(value) { return port }
+                if let port = PortNumber.parse(value) { return port }
             }
         }
         return nil
