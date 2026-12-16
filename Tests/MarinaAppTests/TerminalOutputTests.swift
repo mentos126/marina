@@ -5,7 +5,7 @@ import XCTest
 
 /// Server output can hold text from anywhere. It must not reach the clipboard or
 /// the terminal's image decoders.
-final class TerminalImageFilterTests: XCTestCase {
+final class TerminalOutputFilterTests: XCTestCase {
     private let images: [String: [UInt8]] = [
         "sixel": bytes("\u{1B}Pq#0!100000000?$-\u{1B}\\"),
         "sixel with parameters": bytes("\u{1B}P0;1;0q#0!100000000?\u{1B}\\"),
@@ -35,14 +35,50 @@ final class TerminalImageFilterTests: XCTestCase {
             "\u{1B}[1;32m✓ prêt\u{1B}[0m ß 🐟 ПРИВЕТ\r\n"
                 + "\u{1B}]0;title\u{07}\u{1B}]8;;http://localhost:3000\u{1B}\\link\u{1B}]8;;\u{1B}\\"
                 + "\u{1B}(B\u{1B}[2K\u{1B}[?25l\u{1B}[38;2;1;2;3mx\u{1B}[m\r\n"
+                + "\u{1B}[?1;1049;2004hy\u{1B}[40;69H\u{1B}[69hy\u{1B}[?69$p\u{1B}[?25;7lyes\r\n"
         )
         for size in 1...input.count {
             XCTAssertEqual(run(input, sliceSize: size), input, "slices of \(size)")
         }
     }
 
+    func testScreenChecksumRequestsAreCancelled() {
+        let requests: [[UInt8]] = [
+            Self.bytes("\u{1B}[1;1;1;1;9;9*y"),
+            Self.bytes("\u{1B}[1;1;1;1;9;9y"),
+            Self.bytes("\u{1B}[1;1\n;1;1;9;9*\u{18}y"),
+            [0x1B, 0x9B] + Self.bytes("1;1;1;1;9;9*y"),
+        ]
+        for request in requests {
+            let input = request + Self.bytes("yes")
+            let expected = Array(request.dropLast()) + [0x1A] + Self.bytes("yes")
+            for size in 1...input.count {
+                XCTAssertEqual(run(input, sliceSize: size), expected, "slices of \(size)")
+            }
+        }
+    }
+
+    func testBlockedModesAreRenamedAndOthersKept() {
+        let cases = [
+            "\u{1B}[?69h": "\u{1B}[?690h",
+            "\u{1B}[?40h": "\u{1B}[?400h",
+            "\u{1B}[?0069h": "\u{1B}[?00690h",
+            "\u{1B}[?1;69;25h": "\u{1B}[?1;690;25h",
+            "\u{1B}[?40:69h": "\u{1B}[?400:690h",
+            "\u{1B}[?6\n9h": "\u{1B}[?6\n90h",
+            "\u{1B}[?6\u{18}9h": "\u{1B}[?6\u{18}90h",
+            "\u{1B}[?25h\u{1B}[69h": "\u{1B}[?25h\u{1B}[69h",
+        ]
+        for (input, expected) in cases {
+            for size in 1...input.utf8.count {
+                let output = run(Self.bytes(input), sliceSize: size)
+                XCTAssertEqual(output, Self.bytes(expected), "\(input.dropFirst()), slices of \(size)")
+            }
+        }
+    }
+
     private func run(_ input: [UInt8], sliceSize: Int) -> [UInt8] {
-        var filter = TerminalImageFilter()
+        var filter = TerminalOutputFilter()
         return stride(from: 0, to: input.count, by: sliceSize).flatMap {
             Array(filter.filter(input[$0..<min($0 + sliceSize, input.count)]))
         }
@@ -88,6 +124,58 @@ final class TerminalOutputTests: XCTestCase {
             feed("\u{1B}[2J\u{1B}[H\(image)done")
             XCTAssertEqual(firstLine(), "done", String(image.dropFirst().prefix(12)))
         }
+    }
+
+    func testOutputCannotTurnOnTheMargins() {
+        // With margins, column 1 would be the fifth one.
+        feed("\u{1B}[?69h\u{1B}[?6h\u{1B}[5;10s\u{1B}[1Gdone")
+        XCTAssertEqual(firstLine(), "done")
+    }
+
+    func testOutputCannotChangeTheColumns() {
+        let columns = runtime.terminalView().getTerminal().cols
+        feed("\u{1B}[?40h\u{1B}[?3h\u{1B}[?3l\u{1B}[?40;3hdone")
+        XCTAssertEqual(runtime.terminalView().getTerminal().cols, columns)
+    }
+
+    func testAnotherModeInTheSameSequenceStillApplies() {
+        feed("\u{1B}[?69;1h")
+        XCTAssertTrue(runtime.terminalView().getTerminal().applicationCursor)
+    }
+
+    func testCancelledChecksumRequestLeavesTheNextTextAlone() {
+        feed("\u{1B}[1;1;1;1;1;1*ydone")
+        XCTAssertEqual(firstLine(), "done")
+    }
+
+    func testColumnsArePredictedForEveryWidth() throws {
+        let view = try XCTUnwrap(runtime.terminalView() as? ServerTerminalView)
+        for step in 0...400 {
+            let width = 700 + CGFloat(step) / 2
+            let predicted = view.columns(forWidth: width)
+            view.setFrameSize(NSSize(width: width, height: 480))
+            XCTAssertTrue([0, 1].contains(predicted - view.getTerminal().cols), "width \(width)")
+        }
+    }
+
+    func testGrowingColumnByColumnRewrapsTheText() throws {
+        let view = try XCTUnwrap(runtime.terminalView() as? ServerTerminalView)
+        let terminal = view.getTerminal()
+        let start = terminal.cols
+        let cell = (view.frame.width / CGFloat(start)).rounded(.down)
+        let text = String((0..<(start + 5)).map { Character(UnicodeScalar(UInt8(97 + $0 % 26))) })
+        feed(text + "\r\nnext\r\n")
+        XCTAssertEqual(firstLine(), String(text.prefix(start)))
+
+        var width = view.frame.width
+        while terminal.cols < start + 5 {
+            let before = terminal.cols
+            width += cell / 2
+            view.setFrameSize(NSSize(width: width, height: 480))
+            XCTAssertLessThanOrEqual(terminal.cols, before + 1)
+            XCTAssertEqual(firstLine(), String(text.prefix(terminal.cols)))
+        }
+        XCTAssertEqual(terminal.getLine(row: 1)?.translateToString(trimRight: true), "next")
     }
 
     private func feed(_ text: String) {
