@@ -174,6 +174,15 @@ struct MainView: View {
 
     private var sidebar: some View {
         List(selection: $selection) {
+            Section {
+                SidebarDestinationRow(title: "Resources", systemImage: "chart.xyaxis.line")
+                    .tag(Selection.resources)
+                    .accessibilityHint("Shows live memory, smart diagnostics, safe fixes, and heavy processes inside or outside Marina")
+                SidebarDestinationRow(title: "Ports", systemImage: "network")
+                    .tag(Selection.ports)
+                    .accessibilityHint("Shows every listening TCP port on this Mac")
+            }
+
             if !filteredTemporaryRuntimes.isEmpty {
                 Section {
                     ForEach(filteredTemporaryRuntimes, id: \.id) { runtime in
@@ -187,43 +196,12 @@ struct MainView: View {
                 }
             }
 
-            ForEach(filteredSidebarProjects) { project in
-                Section {
-                    SidebarDropTarget(enabled: reorderEnabled) { drop in
-                        handleDrop(drop, ontoProject: project.id)
-                    } content: {
-                        ProjectHeader(project: project)
-                    }
-                    .tag(Selection.project(project.id))
-                    .sidebarDraggable(.project(project.id), enabled: reorderEnabled)
-                    .onTapGesture(count: 2) {
-                        if let project = storedProject(project.id) { openProject(project) }
-                    }
-                    .contextMenu {
-                        if let project = storedProject(project.id) { projectMenu(project) }
-                    }
-
-                    ForEach(visibleServers(of: project)) { server in
-                        if let runtime = supervisor.runtime(for: server.id) {
-                            SidebarDropTarget(enabled: reorderEnabled) { drop in
-                                handleDrop(drop, ontoServer: server.id)
-                            } content: {
-                                ServerRow(runtime: runtime)
-                                    .padding(.leading, 14)
-                            }
-                            .tag(Selection.server(server.id))
-                            .sidebarDraggable(.server(server.id), enabled: reorderEnabled)
-                            .contextMenu {
-                                if let project = storedProject(project.id) {
-                                    serverMenu(runtime, project: project)
-                                }
-                            }
-                        }
-                    }
-
-                    let stopped = stoppedCount(project)
-                    if stopped > 0, !SidebarSearch.isActive(search) {
-                        stoppedServersToggle(project, count: stopped)
+            if !filteredSidebarProjects.isEmpty {
+                // One section for every project: a section each would put a gap
+                // after every row and push half the projects out of sight.
+                Section("Projects") {
+                    ForEach(filteredSidebarProjects) { project in
+                        projectRows(project)
                     }
                 }
             }
@@ -240,10 +218,45 @@ struct MainView: View {
         // closes. Letting them travel keeps the list readable instead of
         // teleporting.
         .animation(Motion.reorder, value: layoutSignature)
-        .safeAreaInset(edge: .top, spacing: 0) { sidebarSearch }
-        .safeAreaInset(edge: .bottom) { sidebarActions }
+        .sidebarBar(edge: .top) { sidebarSearch }
+        .sidebarBar(edge: .bottom) { sidebarActions }
         .onExitCommand {
             if SidebarSearch.isActive(search) { search = "" }
+        }
+    }
+
+    @ViewBuilder
+    private func projectRows(_ project: Project) -> some View {
+        SidebarDropTarget(enabled: reorderEnabled) { drop in
+            handleDrop(drop, ontoProject: project.id)
+        } content: {
+            ProjectHeader(project: project, fold: fold(of: project)) {
+                if let project = storedProject(project.id) { openProject(project) }
+            }
+        }
+        .tag(Selection.project(project.id))
+        .sidebarDraggable(.project(project.id), enabled: reorderEnabled)
+        .contextMenu {
+            if let project = storedProject(project.id) { projectMenu(project) }
+        }
+
+        ForEach(visibleServers(of: project)) { server in
+            if let runtime = supervisor.runtime(for: server.id) {
+                SidebarDropTarget(enabled: reorderEnabled) { drop in
+                    handleDrop(drop, ontoServer: server.id)
+                } content: {
+                    // Lines the server name up with the project name above it.
+                    ServerRow(runtime: runtime)
+                        .padding(.leading, 12)
+                }
+                .tag(Selection.server(server.id))
+                .sidebarDraggable(.server(server.id), enabled: reorderEnabled)
+                .contextMenu {
+                    if let project = storedProject(project.id) {
+                        serverMenu(runtime, project: project)
+                    }
+                }
+            }
         }
     }
 
@@ -341,29 +354,13 @@ struct MainView: View {
         )
     }
 
-    private func stoppedServersToggle(_ project: Project, count: Int) -> some View {
-        let folded = isFolded(project.id)
-
-        return Button {
+    /// Nothing to fold when nothing is stopped, and a search shows every match.
+    private func fold(of project: Project) -> ProjectHeader.Fold? {
+        let stopped = stoppedCount(project)
+        guard stopped > 0, !SidebarSearch.isActive(search) else { return nil }
+        return ProjectHeader.Fold(stopped: stopped, folded: isFolded(project.id)) {
             toggleFold(project.id)
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: folded ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .frame(width: 9)
-                Text(count == 1 ? "1 stopped" : "\(count) stopped")
-                Spacer()
-            }
-            .foregroundStyle(.secondary)
-            .padding(.leading, 14)
-            .padding(.vertical, 1)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .font(MarinaTypography.metadata)
-        .selectionDisabled()
-        .help(folded ? "Show the stopped servers of this project" : "Fold the stopped servers of this project away")
-        .accessibilityLabel(folded ? "Show \(count) stopped servers" : "Hide \(count) stopped servers")
     }
 
     // MARK: - Drag and drop
@@ -408,76 +405,34 @@ struct MainView: View {
     }
 
     private var sidebarActions: some View {
-        VStack(spacing: 6) {
-            sidebarDestinationButton(
-                title: "Resources",
-                systemImage: "chart.xyaxis.line",
-                selection: .resources,
-                hint: "Shows live memory, smart diagnostics, safe fixes, and heavy processes inside or outside Marina"
-            )
-
-            sidebarDestinationButton(
-                title: "View Ports",
-                systemImage: "network",
-                selection: .ports,
-                hint: "Shows every listening TCP port on this Mac"
-            )
-
-            Button {
-                runningTemporary = true
-            } label: {
-                Label("Run Temporary…", systemImage: "clock.badge.plus")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .accessibilityLabel("Run temporary process")
-            .accessibilityHint("For small previews and one-off work that should not create a permanent project")
-
+        HStack(spacing: 0) {
             Button {
                 addingProject = true
             } label: {
                 Label("Add Project", systemImage: "plus")
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
             .accessibilityLabel("Add project")
 
-        }
-        .font(MarinaTypography.bodyMedium)
-        .padding(10)
-        .background(.bar)
-    }
+            Spacer()
 
-    private func sidebarDestinationButton(
-        title: String,
-        systemImage: String,
-        selection destination: Selection,
-        hint: String
-    ) -> some View {
-        Button {
-            selection = destination
-        } label: {
-            HStack {
-                Label(title, systemImage: systemImage)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+            Button {
+                runningTemporary = true
+            } label: {
+                Image(systemName: "clock.badge")
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .help("Run a temporary process: a preview or one-off job that does not need a project")
+            .accessibilityLabel("Run temporary process")
+            .accessibilityHint("For small previews and one-off work that should not create a permanent project")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarButtonStyle())
+        .font(MarinaTypography.bodyMedium)
         .padding(.horizontal, 10)
-        .frame(height: 32)
-        .background {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(self.selection == destination ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.055))
-        }
-        .accessibilityHint(hint)
-        .accessibilityLabel(title)
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder
@@ -686,24 +641,110 @@ private extension View {
     }
 }
 
-private struct ProjectHeader: View {
-    let project: Project
+/// Dims on press: feedback lands on mouse-down, not when the action runs.
+private struct SidebarButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.secondary)
+            .opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
+private extension View {
+    /// Pins a bar to the sidebar. macOS 26 fades the rows out as they pass under
+    /// it; earlier systems get the opaque bar material.
+    @ViewBuilder
+    func sidebarBar<Bar: View>(edge: VerticalEdge, @ViewBuilder content: () -> Bar) -> some View {
+        // CI builds with an SDK that predates `safeAreaBar`.
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            safeAreaBar(edge: edge, spacing: 0, content: content)
+        } else {
+            safeAreaInset(edge: edge, spacing: 0) { content().background(.bar) }
+        }
+        #else
+        safeAreaInset(edge: edge, spacing: 0) { content().background(.bar) }
+        #endif
+    }
+}
+
+/// Shares the project rows' icon column so every name starts at the same x.
+private struct SidebarDestinationRow: View {
+    let title: String
+    let systemImage: String
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: project.icon)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(Color(hex: project.color))
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
                 .frame(width: 20, height: 20)
-                .background {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color(hex: project.color).opacity(0.12))
-                }
-            Text(project.name)
-                .font(MarinaTypography.project)
-            Spacer()
+                .accessibilityHidden(true)
+            Text(title)
+                .font(MarinaTypography.bodyMedium)
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct ProjectHeader: View {
+    struct Fold {
+        let stopped: Int
+        let folded: Bool
+        let toggle: () -> Void
+    }
+
+    let project: Project
+    let fold: Fold?
+    let onOpen: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: project.icon)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: project.color))
+                    .frame(width: 20, height: 20)
+                    .background {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color(hex: project.color).opacity(0.12))
+                    }
+                Text(project.name)
+                    .font(MarinaTypography.project)
+                    .lineLimit(1)
+            }
+            // Kept off the fold button, where two quick clicks mean open and
+            // close, not "open in the browser".
+            .onTapGesture(count: 2, perform: onOpen)
+            Spacer(minLength: 4)
+            if let fold { foldButton(fold) }
+        }
+    }
+
+    private func foldButton(_ fold: Fold) -> some View {
+        let counted = fold.stopped == 1 ? "1 stopped server" : "\(fold.stopped) stopped servers"
+
+        return Button(action: fold.toggle) {
+            HStack(spacing: 5) {
+                Text("\(fold.stopped)")
+                    .monospacedDigit()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .rotationEffect(.degrees(fold.folded ? 0 : 90))
+                    .animation(reduceMotion ? nil : Motion.reorder, value: fold.folded)
+                    .frame(width: 10)
+            }
+            .font(MarinaTypography.metadata)
+            .frame(minWidth: 36, minHeight: 22, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SidebarButtonStyle())
+        .fixedSize()
+        .help(fold.folded ? "Show \(counted)" : "Hide \(counted)")
+        .accessibilityLabel(fold.folded ? "Show \(counted)" : "Hide \(counted)")
     }
 }
 
